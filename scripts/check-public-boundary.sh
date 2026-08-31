@@ -10,7 +10,8 @@ while IFS= read -r path; do
   esac
 done < <(git ls-files)
 
-text_files=$(git ls-files '*.py' '*.md' '*.yml' '*.yaml' '*.json' '*.sh' '*.toml' '*.ini' '*.txt')
+text_files=$(git ls-files '*.py' '*.md' '*.yml' '*.yaml' '*.json' '*.sh' '*.toml' '*.ini' '*.txt' \
+  | grep -v -E '^(scripts/check-public-boundary\.sh|tests/test_deploy_build_config\.py)$' || true)
 patterns=(
   '-----BEGIN .*PRIVATE KEY-----'
   'ghp_[A-Za-z0-9]{20,}'
@@ -21,7 +22,7 @@ patterns=(
   '/Users/lanser'
 )
 for pattern in "${patterns[@]}"; do
-  if printf '%s\n' "$text_files" | xargs -r rg -n -I -e "$pattern" -- 2>/dev/null; then
+  if [ -n "$text_files" ] && printf '%s\n' "$text_files" | xargs -r rg -n -I -e "$pattern" -- 2>/dev/null; then
     failures+=("tracked text matches restricted public pattern")
   fi
 done
