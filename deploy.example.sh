@@ -36,7 +36,7 @@ echo ""
 
 echo -e "${YELLOW}[方式 B] 外部 HTTP 调度 (迁移过渡)${NC}"
 echo "  如果当前不想启用内部 scheduler，可以在服务器上用 cron / systemd timer:"
-echo "    curl -X POST http://127.0.0.1:8000/run/news"
+echo "    curl -X POST -H "X-Trigger-Token: $HTTP_TRIGGER_TOKEN" http://127.0.0.1:8000/run/news"
 echo ""
 echo "  注意: 同时启用内部 scheduler 和外部定时器会导致重复推送。"
 echo "  如果使用外部调度，请确保容器只运行 uvicorn 不带 scheduler。"

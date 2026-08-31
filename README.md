@@ -133,7 +133,7 @@ cp .env.example .env
 |--------|------|-------------|
 | `GET` | `/` | Service status and description |
 | `GET` | `/health` | Health check plus latest ingest status |
-| `POST` | `/run/news` | Manually trigger one publish cycle from the ingestion store |
+| `POST` | `/run/news` | Manual publish; disabled unless HTTP_TRIGGER_TOKEN is configured, then requires X-Trigger-Token |
 
 ### Docker 部署
 
@@ -149,7 +149,7 @@ docker compose up -d --build
 curl http://127.0.0.1:8000/health
 
 # Manually trigger a news run
-curl -X POST http://127.0.0.1:8000/run/news
+curl -X POST -H "X-Trigger-Token: $HTTP_TRIGGER_TOKEN" http://127.0.0.1:8000/run/news
 
 # View logs
 docker compose logs -f
@@ -177,7 +177,7 @@ docker compose logs -f
 
 **模式 B：外部 HTTP 触发**
 
-禁用内部 scheduler，并用外部计时器（cron、systemd timer 等）调用 `POST /run/news`。如果你希望保留现有调度基础设施，可以用这种迁移友好的模式。
+禁用内部 scheduler，并用外部计时器（cron、systemd timer 等）调用 `POST /run/news`。必须在 `.env` 配置 `HTTP_TRIGGER_TOKEN`，并通过 `X-Trigger-Token` 请求头传递该值。如果你希望保留现有调度基础设施，可以用这种迁移友好的模式。
 
 > **重要：** 这是单实例服务。去重状态存储在本地文件中，不要运行多个副本或多个 worker。
 
@@ -198,7 +198,7 @@ uvicorn app.main:app --host 0.0.0.0 --port 8000
 
 # In another terminal
 curl http://127.0.0.1:8000/health
-curl -X POST http://127.0.0.1:8000/run/news
+curl -X POST -H "X-Trigger-Token: $HTTP_TRIGGER_TOKEN" http://127.0.0.1:8000/run/news
 ```
 
 ## License

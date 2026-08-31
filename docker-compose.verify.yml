@@ -30,4 +30,4 @@ services:
 
         HTTPServer(("0.0.0.0", 18080), Handler).serve_forever()
     ports:
-      - "18080:18080"
+      - "127.0.0.1:18080:18080"
