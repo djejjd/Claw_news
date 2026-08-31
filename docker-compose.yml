@@ -22,7 +22,7 @@ services:
       - "host.docker.internal:host-gateway"
     volumes:
       - ./data:/app/data
-      - ./feeds.yaml:/app/feeds.yaml:ro
+      - ./feeds.example.yaml:/app/feeds.yaml:ro
     user: "10001:10001"
     read_only: true
     tmpfs:

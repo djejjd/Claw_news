@@ -143,6 +143,7 @@ export PIP_INDEX_URL=https://pypi.tuna.tsinghua.edu.cn/simple
 export PIP_EXTRA_INDEX_URL=https://pypi.org/simple
 
 # Build and start the service
+# default deployment uses feeds.example.yaml
 docker compose up -d --build
 
 # Check health

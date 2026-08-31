@@ -1,0 +1,5 @@
+services:
+  claw-news:
+    volumes:
+      - ./data:/app/data
+      - ./feeds.yaml:/app/feeds.yaml:ro
