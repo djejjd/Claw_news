@@ -29,7 +29,10 @@ docker-compose.yml.*
 *.log
 
 # Never publish local archives or runtime secrets
-docs/
+docs/private/
+docs/archive/
+docs/tasks/
+docs/production/
 spec/
 .env.*
 *.pem
@@ -37,3 +40,5 @@ spec/
 *.sqlite
 *.db
 *.log
+
+.venv-review/

@@ -175,12 +175,6 @@ docker compose logs -f
 
 服务内置一个 09:00 发布任务，以及一个每 30 分钟刷新候选池的高频采集任务。当存在最近的 GitHub 项目快照时，摘要可附加 3 条项目补充。容器内保持单进程运行，这是默认模式。
 
-**模式 B：外部 HTTP 触发**
-
-禁用内部 scheduler，并用外部计时器（cron、systemd timer 等）调用 `POST /run/news`。必须在 `.env` 配置 `HTTP_TRIGGER_TOKEN`，并通过 `X-Trigger-Token` 请求头传递该值。如果你希望保留现有调度基础设施，可以用这种迁移友好的模式。
-
-> **重要：** 这是单实例服务。去重状态存储在本地文件中，不要运行多个副本或多个 worker。
-
 ### LLM Provider 兼容性
 
 服务使用 OpenAI-compatible HTTP 接口。任何支持 `base_url + api_key + model` 的供应商都可接入，只需要修改三个 `LLM_*` 环境变量。例如 OpenAI、DeepSeek、Qwen（通义千问）、Groq、本地 vLLM、Ollama。

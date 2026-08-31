@@ -1,36 +1,34 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-tracked_files=$(git ls-files)
-
 failures=()
-
 while IFS= read -r path; do
   case "$path" in
-    .env.example)
-      ;;
-    .env|.env.*|config.yaml|feeds.yaml|data/*|deploy.sh|.superpowers/*|.github/private/*|docs/temp/*)
-      failures+=("禁止跟踪的私有或运行时文件: $path")
-      ;;
+    .env.example) ;;
+    .env|.env.*|config.yaml|feeds.yaml|data/*|deploy.sh|docs/private/*|docs/archive/*|docs/tasks/*|docs/production/*|.superpowers/*|.github/private/*|*.pem|*.key|*.sqlite|*.db|*.log)
+      failures+=("forbidden private or runtime file: $path") ;;
   esac
-done <<< "$tracked_files"
+done < <(git ls-files)
 
-if rg -n --glob '*.md' --glob '*.yml' --glob '*.yaml' --glob '*.sh' \
-  --glob '!scripts/check-public-boundary.sh' \
-  '(/home/ubuntu|/Users/lanser/)' docs README.md .github scripts 2>/dev/null; then
-  failures+=("文档或脚本包含机器绝对路径")
-fi
+text_files=$(git ls-files '*.py' '*.md' '*.yml' '*.yaml' '*.json' '*.sh' '*.toml' '*.ini' '*.txt')
+patterns=(
+  '-----BEGIN .*PRIVATE KEY-----'
+  'ghp_[A-Za-z0-9]{20,}'
+  'sk-[A-Za-z0-9]{20,}'
+  'xox[baprs]-[A-Za-z0-9-]{20,}'
+  'postgres(ql)?://[^[:space:]@/]+:[^[:space:]@/]+@'
+  '/home/ubuntu'
+  '/Users/lanser'
+)
+for pattern in "${patterns[@]}"; do
+  if printf '%s\n' "$text_files" | xargs -r rg -n -I -e "$pattern" -- 2>/dev/null; then
+    failures+=("tracked text matches restricted public pattern")
+  fi
+done
 
-if rg -n --glob '*.md' --glob '*.yml' --glob '*.yaml' --glob '*.sh' \
-  --glob '!scripts/check-public-boundary.sh' \
-  'https?://[^[:space:]"'"'"']+\?key=[A-Za-z0-9_-]{16,}' docs README.md .github scripts 2>/dev/null; then
-  failures+=("文档或脚本包含疑似真实 webhook")
-fi
-
-if ((${#failures[@]} > 0)); then
-  printf '%s\n' "公开边界检查失败："
+if ((${#failures[@]})); then
+  printf '%s\n' 'public boundary check failed:'
   printf ' - %s\n' "${failures[@]}"
   exit 1
 fi
-
-echo "公开边界检查通过"
+echo 'public boundary check passed'

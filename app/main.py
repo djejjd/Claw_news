@@ -7,7 +7,6 @@ An APScheduler runs the news pipeline at 09:00 daily.
 from __future__ import annotations
 
 import logging
-import os
 import secrets
 from contextlib import asynccontextmanager
 from importlib.metadata import version as package_version
@@ -163,9 +162,15 @@ async def health():
 
 @app.post("/run/news")
 async def run_news(x_trigger_token: str | None = Header(default=None, alias="X-Trigger-Token")):
-    expected = os.getenv("HTTP_TRIGGER_TOKEN", "").strip()
+    expected = config.http_trigger_token or ""
     if not expected:
-        raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail="manual trigger disabled")
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="manual trigger disabled",
+        )
     if not x_trigger_token or not secrets.compare_digest(x_trigger_token, expected):
-        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="invalid trigger token")
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="invalid trigger token",
+        )
     return await agent.run_once(trigger_mode="http")

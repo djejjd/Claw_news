@@ -359,8 +359,13 @@ class TestRunNewsEndpoint:
 
     def test_run_news_is_disabled_without_token(self):
         from fastapi.testclient import TestClient
+
         main_module = _load_app_module()
-        with (patch.object(main_module, "agent", _make_mock_agent()), patch.object(main_module, "scheduler", MagicMock()), patch.dict(os.environ, {}, clear=False)):
+        with (
+            patch.object(main_module, "agent", _make_mock_agent()),
+            patch.object(main_module, "scheduler", MagicMock()),
+            patch.dict(os.environ, {}, clear=False),
+        ):
             os.environ.pop("HTTP_TRIGGER_TOKEN", None)
             resp = TestClient(main_module.app).post("/run/news")
         assert resp.status_code == 503

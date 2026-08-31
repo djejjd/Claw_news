@@ -79,6 +79,7 @@ class AppConfig:
     feishu_chat_id: str | None = None
     publication_enabled: bool = False
     publication_database_url: str | None = None
+    http_trigger_token: str | None = None
 
     def __repr__(self) -> str:
         masked = self.llm_api_key[:7] + "***" if len(self.llm_api_key) > 7 else "***"
@@ -173,6 +174,7 @@ def load_config() -> AppConfig:
 
     publication_enabled = _env("PUBLICATION_ENABLED", dotenv).lower() in {"1", "true", "yes", "on"}
     publication_database_url = _env("PUBLICATION_DATABASE_URL", dotenv) or None
+    http_trigger_token = _env("HTTP_TRIGGER_TOKEN", dotenv) or None
     if publication_enabled and not publication_database_url:
         raise ValueError("PUBLICATION_DATABASE_URL is required when PUBLICATION_ENABLED is enabled")
 
@@ -198,4 +200,5 @@ def load_config() -> AppConfig:
         feishu_chat_id=feishu_chat_id,
         publication_enabled=publication_enabled,
         publication_database_url=publication_database_url,
+        http_trigger_token=http_trigger_token,
     )
