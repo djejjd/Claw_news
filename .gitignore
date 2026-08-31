@@ -23,6 +23,7 @@ docs/*.plist
 
 # Production-only files
 .env.*
+!.env.example
 feeds.local.yaml
 docker-compose.override.yml
 docker-compose.yml.*
@@ -35,6 +36,7 @@ docs/tasks/
 docs/production/
 spec/
 .env.*
+!.env.example
 *.pem
 *.key
 *.sqlite

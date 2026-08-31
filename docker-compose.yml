@@ -18,8 +18,6 @@ services:
       http_proxy: ${HTTP_PROXY:-}
       https_proxy: ${HTTPS_PROXY:-}
       no_proxy: ${NO_PROXY:-localhost,127.0.0.1}
-    extra_hosts:
-      - "host.docker.internal:host-gateway"
     volumes:
       - ./data:/app/data
       - ./feeds.example.yaml:/app/feeds.yaml:ro

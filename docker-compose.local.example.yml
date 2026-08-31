@@ -3,3 +3,9 @@ services:
     volumes:
       - ./data:/app/data
       - ./feeds.yaml:/app/feeds.yaml:ro
+    environment:
+      HTTP_PROXY: ${HTTP_PROXY:?set HTTP_PROXY only when a private proxy is required}
+      HTTPS_PROXY: ${HTTPS_PROXY:?set HTTPS_PROXY only when a private proxy is required}
+      NO_PROXY: ${NO_PROXY:-localhost,127.0.0.1}
+    extra_hosts:
+      - "host.docker.internal:host-gateway"

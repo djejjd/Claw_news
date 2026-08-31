@@ -14,9 +14,11 @@ text_files=$(git ls-files '*.py' '*.md' '*.yml' '*.yaml' '*.json' '*.sh' '*.toml
   | grep -v -E '^(scripts/check-public-boundary\.sh|tests/test_deploy_build_config\.py)$' || true)
 patterns=(
   '-----BEGIN .*PRIVATE KEY-----'
-  'ghp_[A-Za-z0-9]{20,}'
-  'sk-[A-Za-z0-9]{20,}'
+  'gh[pousr]_[A-Za-z0-9_]{20,}'
+  'github_pat_[A-Za-z0-9_]{20,}'
+  'sk(-proj)?-[A-Za-z0-9_-]{20,}'
   'xox[baprs]-[A-Za-z0-9-]{20,}'
+  'https?://[^[:space:]@/]+:[^[:space:]@/]+@'
   'postgres(ql)?://[^[:space:]@/]+:[^[:space:]@/]+@'
   '/home/ubuntu'
   '/Users/lanser'
