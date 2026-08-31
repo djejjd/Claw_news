@@ -2,7 +2,6 @@
 
 import inspect
 
-
 # ===================================================================
 # 1. RunContext 构造正确
 # ===================================================================
@@ -60,8 +59,11 @@ class TestPublishResultConstruction:
         from app.tools.summary_result import PublishResult
 
         r = PublishResult(
-            status="ok", selected_count=5, pushed=True,
-            message_type="markdown", summary_preview="# 今日 AI 新闻摘要...",
+            status="ok",
+            selected_count=5,
+            pushed=True,
+            message_type="markdown",
+            summary_preview="# 今日 AI 新闻摘要...",
         )
         assert r.status == "ok"
         assert r.selected_count == 5
@@ -73,8 +75,11 @@ class TestPublishResultConstruction:
         from app.tools.summary_result import PublishResult
 
         r = PublishResult(
-            status="skipped", selected_count=0, pushed=False,
-            message_type="markdown", summary_preview="",
+            status="skipped",
+            selected_count=0,
+            pushed=False,
+            message_type="markdown",
+            summary_preview="",
         )
         assert r.status == "skipped"
         assert r.selected_count == 0
@@ -85,8 +90,11 @@ class TestPublishResultConstruction:
         from app.tools.summary_result import PublishResult
 
         r = PublishResult(
-            status="failed", selected_count=3, pushed=False,
-            message_type="markdown", summary_preview="",
+            status="failed",
+            selected_count=3,
+            pushed=False,
+            message_type="markdown",
+            summary_preview="",
             errors=["push: rate limit exceeded"],
         )
         assert r.status == "failed"
@@ -97,8 +105,11 @@ class TestPublishResultConstruction:
         from app.tools.summary_result import PublishResult
 
         r = PublishResult(
-            status="ok", selected_count=5, pushed=True,
-            message_type="markdown", summary_preview="# 摘要...",
+            status="ok",
+            selected_count=5,
+            pushed=True,
+            message_type="markdown",
+            summary_preview="# 摘要...",
             errors=["state_write_failed"],
         )
         assert r.status == "ok"
@@ -110,8 +121,11 @@ class TestPublishResultConstruction:
         from app.tools.summary_result import PublishResult
 
         r = PublishResult(
-            status="ok", selected_count=1, pushed=True,
-            message_type="markdown", summary_preview="",
+            status="ok",
+            selected_count=1,
+            pushed=True,
+            message_type="markdown",
+            summary_preview="",
         )
         assert r.errors == []
         assert isinstance(r.errors, list)
@@ -160,14 +174,26 @@ class TestDigestPayloadFields:
         from app.tools.summary_result import DigestPayload
 
         d = DigestPayload(
-            date="2026-05-18", period="evening",
-            published_at="", trigger_mode="manual",
+            date="2026-05-18",
+            period="evening",
+            published_at="",
+            trigger_mode="manual",
         )
         assert d.headline_items == []
         assert d.daily_judgement == ""
         assert d.source_failures == []
         assert d.published_urls == []
         assert d.published_keys == []
+
+    def test_relevance_degradation_fields_default_to_compatible_values(self):
+        from app.tools.summary_result import DigestPayload
+
+        digest = DigestPayload(
+            date="2026-05-18", period="morning", published_at="", trigger_mode="manual"
+        )
+
+        assert digest.degradation_reasons == []
+        assert digest.daily_judgement_source == "initial_selection_llm"
 
 
 # ===================================================================
@@ -202,3 +228,198 @@ class TestPipelineSignature:
 
         assert _DATA_DIR.name == "data"
         assert _DATA_DIR.exists()
+
+
+class TestMatchSelectedCandidate:
+    def test_exact_url_match(self):
+        from app.pipeline.candidate import CandidateItem
+        from app.pipeline.news_pipeline import _match_selected_candidate
+
+        selected = [
+            CandidateItem(title="T", url="https://a.com/1", summary="", source="x", category="ai")
+        ]
+        result = _match_selected_candidate(selected, {"url": "https://a.com/1"})
+        assert result is not None
+        assert result.url == "https://a.com/1"
+
+    def test_exact_title_match(self):
+        from app.pipeline.candidate import CandidateItem
+        from app.pipeline.news_pipeline import _match_selected_candidate
+
+        selected = [
+            CandidateItem(
+                title="Exact Title",
+                url="https://a.com/1",
+                summary="",
+                source="x",
+                category="ai",
+            )
+        ]
+        result = _match_selected_candidate(selected, {"title": "Exact Title"})
+        assert result is not None
+        assert result.title == "Exact Title"
+
+    def test_canonical_key_fallback(self):
+        """When URL and title don't match exactly, canonical_key should still work."""
+        from app.pipeline.candidate import CandidateItem
+        from app.pipeline.news_pipeline import _match_selected_candidate
+
+        ck = CandidateItem.make_canonical_key("https://a.com/article/123")
+        selected = [
+            CandidateItem(
+                title="Some Title",
+                url="https://a.com/article/123",
+                summary="",
+                source="x",
+                category="ai",
+                canonical_key=ck,
+            )
+        ]
+        # LLM returned the same URL but with query params or different scheme
+        result = _match_selected_candidate(
+            selected,
+            {
+                "url": "https://a.com/article/123?utm=xxx",
+                "title": "Rewritten Title",
+            },
+        )
+        assert result is not None
+        assert result.url == "https://a.com/article/123"
+
+    def test_canonical_key_beats_title_match(self):
+        """当两个候选标题相同时，canonical_key 匹配优先于 title 匹配，
+        防止 LLM 改写 URL 后被同标题的另一个候选截走。"""
+        from app.pipeline.candidate import CandidateItem
+        from app.pipeline.news_pipeline import _match_selected_candidate
+
+        ck_a = CandidateItem.make_canonical_key("https://a.com/article/456")
+        selected = [
+            CandidateItem(
+                title="Same Title",
+                url="https://a.com/article/123",
+                summary="",
+                source="x",
+                category="ai",
+                canonical_key=CandidateItem.make_canonical_key("https://a.com/article/123"),
+            ),
+            CandidateItem(
+                title="Same Title",
+                url="https://a.com/article/456",
+                summary="",
+                source="y",
+                category="tool",
+                canonical_key=ck_a,
+            ),
+        ]
+        # LLM 返回了 candidate 2 的 URL（带 query param），标题相同
+        result = _match_selected_candidate(
+            selected,
+            {
+                "url": "https://a.com/article/456?ref=rss",
+                "title": "Same Title",
+            },
+        )
+        assert result is not None
+        assert result.url == "https://a.com/article/456"
+        assert result.source == "y"  # canonical_key 命中，不是被 title 截到第一个
+
+    def test_no_match_returns_none(self):
+        from app.pipeline.candidate import CandidateItem
+        from app.pipeline.news_pipeline import _match_selected_candidate
+
+        selected = [
+            CandidateItem(title="A", url="https://x.com/1", summary="", source="x", category="ai")
+        ]
+        result = _match_selected_candidate(
+            selected,
+            {
+                "url": "https://unrelated.com/2",
+                "title": "Unrelated",
+            },
+        )
+        assert result is None
+
+
+class TestLlmRelevanceAudit:
+    def test_reselection_cluster_events_preserve_their_actual_round_numbers(self):
+        from app.pipeline.candidate import CandidateItem
+        from app.pipeline.news_pipeline import _selection_evidence_payload
+        from app.pipeline.selection import SelectionEvidence, SelectionResult, TopicClusterEvent
+
+        first = CandidateItem("A", "https://a.test/1", "", "a", "ai", canonical_key="a.test/1")
+        second = CandidateItem("B", "https://b.test/1", "", "b", "ai", canonical_key="b.test/1")
+        result = SelectionResult(
+            selected=[first],
+            evidence=[SelectionEvidence(first.canonical_key, "today_guarantee", 4, 0, 4)],
+            category_counts={"ai": 1, "tool": 0, "game": 0, "digital": 0},
+        )
+        event = TopicClusterEvent(2, first.canonical_key, second.canonical_key, 0.8, 0.8, (), 3, 3)
+
+        evidence = _selection_evidence_payload(
+            result,
+            [],
+            [first, second],
+            relevance_scores={},
+            reselection_cluster_events=[event],
+        )
+
+        excluded = next(item for item in evidence if item["event"] == "topic_cluster_excluded")
+        assert excluded["selection_stage"] == "llm_reselection"
+        assert excluded["selection_round"] == 2
+
+    def test_audit_records_initial_rejection_backfill_and_final_selection_in_order(self):
+        from app.pipeline.candidate import CandidateItem
+        from app.pipeline.news_pipeline import _selection_evidence_payload
+        from app.pipeline.selection import SelectionEvidence, SelectionResult
+
+        initial = CandidateItem(
+            title="初选低相关",
+            url="https://initial.test/low",
+            summary="",
+            source="initial",
+            category="ai",
+            canonical_key="initial.test/low",
+            topic="model_release",
+            final_score=5.0,
+        )
+        backfill = CandidateItem(
+            title="补位",
+            url="https://backfill.test/high",
+            summary="",
+            source="backfill",
+            category="ai",
+            canonical_key="backfill.test/high",
+            topic="model_release",
+            final_score=4.0,
+        )
+        initial_result = SelectionResult(
+            selected=[initial],
+            evidence=[SelectionEvidence(initial.canonical_key, "today_guarantee", 5.0, 0.0, 5.0)],
+            category_counts={"ai": 1, "tool": 0, "game": 0, "digital": 0},
+        )
+        final_result = SelectionResult(
+            selected=[backfill],
+            evidence=[SelectionEvidence(backfill.canonical_key, "today_guarantee", 4.0, 0.0, 4.0)],
+            category_counts={"ai": 1, "tool": 0, "game": 0, "digital": 0},
+        )
+
+        evidence = _selection_evidence_payload(
+            final_result,
+            [],
+            [initial, backfill],
+            initial_selection_result=initial_result,
+            relevance_scores={initial.url: 0.2},
+            relevance_threshold=0.5,
+            relevance_backfills=[{"canonical_key": backfill.canonical_key}],
+        )
+
+        assert [item["event"] for item in evidence] == [
+            "temporary_selected",
+            "llm_relevance_rejected",
+            "llm_relevance_backfill",
+            "final_selected",
+        ]
+        assert evidence[1]["relevance"] == 0.2
+        assert evidence[1]["threshold"] == 0.5
+        assert evidence[2]["relevance_source"] == "not_scored_backfill"
+        assert all(item["schema_version"] == 2 for item in evidence)

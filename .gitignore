@@ -1,7 +1,9 @@
 venv/
+.DS_Store
 __pycache__/
 *.pyc
 config.yaml
+feeds.yaml
 data/
 deploy.sh
 .env
@@ -10,7 +12,28 @@ data/.task.lock
 .claude/
 .prompt/
 docs/superpowers/
+docs/temp/
 spec/
 docs/*.plist
 
 .worktrees/
+.superpowers/
+.venv312/
+*.egg-info/
+
+# Production-only files
+.env.*
+feeds.local.yaml
+docker-compose.override.yml
+docker-compose.yml.*
+*.log
+
+# Never publish local archives or runtime secrets
+docs/
+spec/
+.env.*
+*.pem
+*.key
+*.sqlite
+*.db
+*.log

@@ -1,9 +1,14 @@
 import time
 from dataclasses import dataclass, field
 from datetime import date, datetime
-from typing import Literal
+from typing import TYPE_CHECKING, Literal
 
-Category = Literal["ai", "game", "device"]
+from app.category_policy import normalize_category
+
+if TYPE_CHECKING:
+    from app.pipeline.candidate import CandidateItem
+
+Category = Literal["ai", "tool", "game", "digital"]
 
 
 @dataclass
@@ -24,8 +29,32 @@ class HotItem:
         return self.source_score + time_decay_bonus(self.timestamp)
 
 
+def time_gravity(published_at: str = "", flat_top_hours: float = 24.0) -> float:
+    """时间重力衰减：前 flat_top_hours 小时不衰减，之后平滑下降。
+
+    Args:
+        published_at: ISO 日期字符串 (yyyy-mm-dd) 或空
+        flat_top_hours: 平顶时长（小时），默认 24h，可调为 12h
+
+    Returns:
+        3.0 ~ 0.0，越新越高
+    """
+    if not published_at:
+        return 0.0
+    try:
+        pub_date = date.fromisoformat(published_at)
+        age_hours = (date.today() - pub_date).days * 24
+        if age_hours < 0:
+            age_hours = 0
+        if age_hours <= flat_top_hours:
+            return 3.0
+        return 3.0 / ((age_hours - flat_top_hours + 2) ** 0.6)
+    except (ValueError, TypeError):
+        return 0.0
+
+
 def time_modifier(pub_date: str, period: str = "morning") -> float:
-    """morning: today+yesterday=0, older=-2.0. evening: today=0, yesterday=-1.0, older=-2.0"""
+    """旧版兼容：morning=today+yesterday=0, older=-2.0。"""
     if not pub_date:
         return 0
     try:
@@ -83,9 +112,19 @@ def hotitem_to_candidate(item: HotItem, ingest_run_id: str = "") -> "CandidateIt
         url=item.url,
         summary=item.summary,
         source=item.source,
-        category=item.category,
+        category=normalize_category(item.category),
         published_at=item.pub_date,
         fetched_at=datetime.fromtimestamp(item.timestamp).isoformat(),
+        published_time_source=_published_time_source(item.pub_date),
         canonical_key=CandidateItem.make_canonical_key(item.url) if item.url else "",
         ingest_run_id=ingest_run_id,
     )
+
+
+def _published_time_source(published_at: str) -> str:
+    """标记 CandidateItem 的有效发布时间来源。"""
+    if not published_at:
+        return "fetched_at"
+    if len(published_at) == 10 and published_at[4] == "-" and published_at[7] == "-":
+        return "legacy_date"
+    return "rss"

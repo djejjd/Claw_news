@@ -4,13 +4,12 @@ import json
 from dataclasses import asdict
 from datetime import date
 from pathlib import Path
-from typing import Optional
 
 from collectors.github import GitHubRepoItem
 
 
 class GitHubStore:
-    def __init__(self, root_dir: Optional[Path] = None):
+    def __init__(self, root_dir: Path | None = None):
         if root_dir is None:
             root_dir = Path(__file__).resolve().parent.parent.parent
         self.github_dir = root_dir / "data" / "github"

@@ -130,8 +130,11 @@ class TestNoNews:
 
         config = _make_config()
         mock_result = _make_publish_result(
-            status="skipped", selected_count=0, pushed=False,
-            summary_preview="", errors=[],
+            status="skipped",
+            selected_count=0,
+            pushed=False,
+            summary_preview="",
+            errors=[],
         )
 
         with patch(
@@ -179,7 +182,7 @@ class TestCrawlFailure:
 
         assert result["status"] == "failed"
         assert result["fetched_count"] == 0
-        assert result["pushed"] is True  # error summary was pushed
+        assert result["pushed"] is False  # main push failed, error notification separate
         assert len(result["errors"]) > 0
         assert any("pipeline" in e for e in result["errors"])
 
@@ -226,7 +229,7 @@ class TestLLMFailure:
 
         assert result["status"] == "failed"
         assert result["fetched_count"] == 0
-        assert result["pushed"] is True  # error summary was pushed
+        assert result["pushed"] is False  # main push failed, error notification separate
         assert len(result["errors"]) > 0
         assert any("pipeline" in e for e in result["errors"])
 
@@ -304,7 +307,9 @@ class TestPushFailure:
 
         config = _make_config()
         mock_result = _make_publish_result(
-            status="failed", selected_count=5, pushed=False,
+            status="failed",
+            selected_count=5,
+            pushed=False,
             errors=["push_failed"],
         )
 
@@ -415,7 +420,28 @@ class TestTop5Selection:
         # Verify pipeline was called with context and config
         mock_pipeline.assert_called_once()
         call_args = mock_pipeline.call_args
+        assert call_args[0][0].publish_scope == "all_digest"
         assert call_args[0][1] is config  # second arg is config
+
+    @pytest.mark.asyncio
+    async def test_http_trigger_uses_all_digest_scope(self):
+        """Manual HTTP trigger should also publish the full AI/tool/game digest."""
+        from app.agents.news_agent import NewsAgent
+
+        config = _make_config()
+        mock_result = _make_publish_result()
+
+        with patch(
+            "app.pipeline.news_pipeline.run_pipeline",
+            new=AsyncMock(return_value=mock_result),
+        ) as mock_pipeline:
+            agent = NewsAgent(config)
+            await agent.run_once(trigger_mode="http")
+
+        mock_pipeline.assert_called_once()
+        ctx = mock_pipeline.call_args[0][0]
+        assert ctx.trigger_mode == "http"
+        assert ctx.publish_scope == "all_digest"
 
 
 # ===================================================================
@@ -435,7 +461,8 @@ class TestLinksPreserved:
         preview = "# 今日 AI 新闻摘要\n有3条重要新闻"
 
         mock_result = _make_publish_result(
-            summary_preview=preview, selected_count=3,
+            summary_preview=preview,
+            selected_count=3,
         )
 
         with patch(
@@ -478,7 +505,8 @@ class TestLinksPreserved:
 
         config = _make_config()
         mock_result = _make_publish_result(
-            status="failed", pushed=False,
+            status="failed",
+            pushed=False,
             errors=["llm_parse: bad JSON", "push: rate limited"],
         )
 

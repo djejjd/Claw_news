@@ -1,4 +1,4 @@
-.PHONY: install test lint format run-morning run-evening dry-run clean clean-data
+.PHONY: install test lint format check-public check-config run-morning run-evening dry-run clean clean-data
 
 install:
 	python3 -m venv venv
@@ -10,8 +10,14 @@ test:
 lint:
 	./venv/bin/ruff check .
 
+check-public:
+	bash scripts/check-public-boundary.sh
+
 format:
 	./venv/bin/ruff format .
+
+check-config:
+	./venv/bin/python -c 'from app.config import load_config; print(load_config())'
 
 run-morning:
 	./venv/bin/python main.py --period morning
@@ -21,6 +27,7 @@ run-evening:
 
 dry-run:
 	./venv/bin/python main.py --period morning --dry-run
+
 
 clean:
 	rm -rf venv/ .pytest_cache/ .ruff_cache/ __pycache__/

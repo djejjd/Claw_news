@@ -1,5 +1,6 @@
 """Tests for app/tools/llm.py — summarize_news() LLM summarizer."""
 
+import json
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import httpx
@@ -8,6 +9,7 @@ import pytest
 # ---------------------------------------------------------------------------
 # Sample news items
 # ---------------------------------------------------------------------------
+
 
 def _make_news_items(count: int = 3) -> list[dict]:
     """Return a list of sample news dicts matching fetch_news output format."""
@@ -25,6 +27,7 @@ def _make_news_items(count: int = 3) -> list[dict]:
 # ---------------------------------------------------------------------------
 # Normal case helpers
 # ---------------------------------------------------------------------------
+
 
 def _make_valid_response(content: str) -> dict:
     """Build a valid OpenAI-compatible chat completion response JSON."""
@@ -72,6 +75,7 @@ def _build_mock_client(
 # Tests
 # ---------------------------------------------------------------------------
 
+
 class TestSummarizeNews:
     """Tests for summarize_news() — OpenAI-compatible LLM summarizer."""
 
@@ -79,24 +83,28 @@ class TestSummarizeNews:
 
     @pytest.mark.asyncio
     async def test_normal_summary_returns_chinese(self):
-        """A valid API response produces a Chinese summary dict with headline_items and daily_judgement."""
+        """A valid API response produces a Chinese summary dict."""
         from app.tools.llm import summarize_news
 
         items = _make_news_items(3)
 
         import json
-        llm_json_output = json.dumps({
-            "headline_items": [
-                {
-                    "title": "AI打破了0项纪录",
-                    "url": "https://example.com/news/0",
-                    "core_summary": "测试核心内容",
-                    "importance": "高",
-                    "trend": "利好",
-                }
-            ],
-            "daily_judgement": "AI行业持续火热",
-        }, ensure_ascii=False)
+
+        llm_json_output = json.dumps(
+            {
+                "headline_items": [
+                    {
+                        "title": "AI打破了0项纪录",
+                        "url": "https://example.com/news/0",
+                        "core_summary": "测试核心内容",
+                        "importance": "高",
+                        "trend": "利好",
+                    }
+                ],
+                "daily_judgement": "AI行业持续火热",
+            },
+            ensure_ascii=False,
+        )
 
         mock_client = _build_mock_client(_make_valid_response(llm_json_output))
 
@@ -110,9 +118,11 @@ class TestSummarizeNews:
 
         assert isinstance(result, dict)
         assert "headline_items" in result
-        assert len(result["headline_items"]) > 0
+        assert len(result["headline_items"]) == len(items)
         assert result["headline_items"][0]["title"] == "AI打破了0项纪录"
         assert result["headline_items"][0]["url"] == "https://example.com/news/0"
+        assert result["headline_items"][1]["url"] == "https://example.com/news/1"
+        assert result["headline_items"][2]["url"] == "https://example.com/news/2"
         assert result["daily_judgement"] == "AI行业持续火热"
 
     @pytest.mark.asyncio
@@ -121,7 +131,9 @@ class TestSummarizeNews:
         from app.tools.llm import summarize_news
 
         items = _make_news_items(2)
-        expected_summary = "今日 AI 新闻摘要\n\n1. [新闻](https://example.com/news/0)\n...\n今日一句话判断：还行"
+        expected_summary = (
+            "今日 AI 新闻摘要\n\n1. [新闻](https://example.com/news/0)\n...\n今日一句话判断：还行"
+        )
 
         mock_client = _build_mock_client(_make_valid_response(expected_summary))
 
@@ -153,6 +165,135 @@ class TestSummarizeNews:
         for item in items:
             assert item["link"] in user_msg
         assert kwargs["timeout"] == httpx.Timeout(connect=10.0, read=60.0, write=30.0, pool=60.0)
+
+    @pytest.mark.asyncio
+    async def test_system_prompt_covers_all_runtime_categories(self):
+        """四分类日报不应继续使用仅 AI 的摘要身份。"""
+        from app.tools.llm import summarize_news
+
+        mock_client = _build_mock_client(
+            _make_valid_response(json.dumps({"headline_items": [], "daily_judgement": "判断"}))
+        )
+        with patch("app.tools.llm.httpx.AsyncClient", return_value=mock_client):
+            await summarize_news(
+                _make_news_items(1),
+                base_url="https://api.example.com",
+                api_key="test-key",
+                model="test-model",
+            )
+
+        system_prompt = mock_client.post.call_args.kwargs["json"]["messages"][0]["content"]
+        assert "AI、工具、游戏和数码" in system_prompt
+        assert "今日综合新闻摘要" in system_prompt
+
+    @pytest.mark.asyncio
+    async def test_prompt_truncates_only_long_summary(self):
+        from app.tools.llm import summarize_news
+
+        prefix = "a" * 200
+        items = _make_news_items(1)
+        items[0]["summary"] = prefix + "TAIL-MUST-NOT-REACH-LLM"
+        mock_client = _build_mock_client(
+            _make_valid_response(json.dumps({"headline_items": [], "daily_judgement": "判断"}))
+        )
+
+        with patch("app.tools.llm.httpx.AsyncClient", return_value=mock_client):
+            result = await summarize_news(
+                items, base_url="https://api.example.com", api_key="test-key", model="test-model"
+            )
+
+        prompt = mock_client.post.call_args.kwargs["json"]["messages"][1]["content"]
+        assert prefix in prompt
+        assert "TAIL-MUST-NOT-REACH-LLM" not in prompt
+        assert result["headline_items"][0]["core_summary"] == items[0]["summary"]
+
+    @pytest.mark.asyncio
+    async def test_partial_model_output_is_filled_without_changing_input_urls(self):
+        from app.tools.llm import summarize_news
+
+        items = _make_news_items(2)
+        output = {
+            "headline_items": [
+                {
+                    "title": "错误标题",
+                    "url": items[0]["link"],
+                    "core_summary": "模型摘要",
+                    "importance": "高",
+                    "trend": "模型趋势",
+                },
+                {
+                    "title": "越权条目",
+                    "url": "https://example.com/other",
+                    "core_summary": "不应出现",
+                    "importance": "高",
+                    "trend": "不应出现",
+                },
+            ],
+            "daily_judgement": "判断",
+        }
+        mock_client = _build_mock_client(_make_valid_response(json.dumps(output)))
+
+        with patch("app.tools.llm.httpx.AsyncClient", return_value=mock_client):
+            result = await summarize_news(
+                items,
+                base_url="https://api.example.com",
+                api_key="test-key",
+                model="test-model",
+            )
+
+        assert [entry["url"] for entry in result["headline_items"]] == [
+            item["link"] for item in items
+        ]
+        assert result["headline_items"][0]["core_summary"] == "模型摘要"
+        assert result["headline_items"][1]["core_summary"] == items[1]["summary"]
+
+    @pytest.mark.asyncio
+    async def test_completed_items_keep_model_relevance_aligned_by_input_url(self):
+        from app.tools.llm import summarize_news
+
+        items = _make_news_items(2)
+        output = {
+            "headline_items": [
+                {
+                    "url": items[1]["link"],
+                    "core_summary": "第二条摘要",
+                    "importance": "高",
+                    "trend": "趋势",
+                    "relevance": 0.81,
+                },
+                {
+                    "url": items[0]["link"],
+                    "core_summary": "第一条摘要",
+                    "importance": "中",
+                    "trend": "趋势",
+                    "relevance": 0.42,
+                },
+            ],
+            "daily_judgement": "判断",
+        }
+        mock_client = _build_mock_client(_make_valid_response(json.dumps(output)))
+
+        with patch("app.tools.llm.httpx.AsyncClient", return_value=mock_client):
+            result = await summarize_news(
+                items,
+                base_url="https://api.example.com",
+                api_key="test-key",
+                model="test-model",
+            )
+
+        assert [entry["url"] for entry in result["headline_items"]] == [
+            item["link"] for item in items
+        ]
+        assert [entry["relevance"] for entry in result["headline_items"]] == [0.42, 0.81]
+
+    @pytest.mark.parametrize(
+        "relevance", [None, True, "0.8", float("nan"), float("inf"), -0.1, 1.1]
+    )
+    def test_relevance_validation_rejects_missing_or_invalid_values(self, relevance):
+        from app.tools.llm import validate_relevance_scores
+
+        with pytest.raises(ValueError, match="invalid LLM relevance"):
+            validate_relevance_scores([{"url": "https://example.test/1", "relevance": relevance}])
 
     # -- Empty items ---------------------------------------------------------
 

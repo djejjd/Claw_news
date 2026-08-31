@@ -1,55 +1,45 @@
+from datetime import datetime
 from typing import Dict, List, Union
 
-from collectors.base import Category, HotItem, time_modifier
-
+from collectors.base import Category, HotItem, normalize_category, time_modifier
 
 # =============================================================================
 # Phase 4: 统一评分常量
 # =============================================================================
 
 SOURCE_WEIGHTS = {
-    "huggingface": 4.0,
     "qbitai": 3.0,
-    # 其他进入 ai_only 发布范围的 RSS AI 垂类来源默认 3.0
+    "leiphone": 3.0,
+    "jiqizhixin": 3.0,
+    "meituan_tech": 3.0,
+    "sspai": 3.0,
+    "ithome": 3.0,
+    "appinn": 3.0,
+    "cloudflare_cn": 3.0,
+    "yystv": 3.0,
+    "gcores": 3.0,
+    "chuapp": 3.0,
+    "indienova": 3.0,
+    "eurogamer": 3.0,
+    "huggingface": 4.0,
 }
-DEFAULT_AI_SOURCE_WEIGHT = 3.0
-DEFAULT_OTHER_SOURCE_WEIGHT = 2.0
-
-TOPIC_WEIGHTS = {
-    "model_release": 3.0,
-    "agent_workflow": 2.5,
-    "developer_tooling": 2.0,
-    "research_benchmark": 2.0,
-    "infrastructure": 1.5,
-    "application_case": 1.0,
-}
-DEFAULT_TOPIC_WEIGHT = 1.0
-KEYWORD_BONUS = 0.5  # 固定布尔加分
+DEFAULT_SOURCE_WEIGHT = 2.0
 
 
 def compute_final_score(item) -> float:
-    """统一评分：source_weight + topic_weight + keyword_bonus + time_modifier
+    """委托 Task 5 公式：source_weight + freshness_score。
 
-    接受 CandidateItem 或任何有 topic/source_weight 等属性的对象。
+    保留此函数以兼容旧调用方。旧 HotItem 使用 SOURCE_WEIGHTS。
     """
-    sw = getattr(item, "source_weight", None)
-    if sw is None:
-        sw = SOURCE_WEIGHTS.get(
-            getattr(item, "source", ""), DEFAULT_AI_SOURCE_WEIGHT
-        )
-    tw = getattr(item, "topic_weight", None)
-    if tw is None:
-        tw = TOPIC_WEIGHTS.get(
-            getattr(item, "topic", ""), DEFAULT_TOPIC_WEIGHT
-        )
-    kb = (
-        KEYWORD_BONUS
-        if getattr(item, "keyword_bonus", None) or getattr(item, "keyword_hit", False)
-        else 0.0
-    )
-    pub_date = getattr(item, "pub_date", None) or getattr(item, "published_at", "")
-    tm = time_modifier(pub_date, "morning")
-    return round(sw + tw + kb + tm, 1)
+    from app.content.time_policy import candidate_effective_at, freshness_score
+
+    sw = SOURCE_WEIGHTS.get(getattr(item, "source", ""), DEFAULT_SOURCE_WEIGHT)
+    effective_at, _ = candidate_effective_at(item)
+    if effective_at is not None:
+        age_hours = max((datetime.now() - effective_at).total_seconds() / 3600, 0)
+    else:
+        age_hours = 0
+    return round(sw + freshness_score(age_hours), 1)
 
 
 # =============================================================================
@@ -108,13 +98,36 @@ class Merger:
         if not use_new_scoring:
             return self._merge_legacy(items, period)
 
-        # ---- 新评分路径 ----
-        # Pre-compute final_score so dedup can use it
+        # ---- 新评分路径（委托 Task 5 selection 模块）----
+        from datetime import datetime
+
+        from app.content.source_policy import SourcePolicy
+        from app.pipeline.selection import select_digest
+
+        # 构建临时 SourcePolicy（从 SOURCE_WEIGHTS 推导保守策略）
+        policies = {
+            src: SourcePolicy(src, "vertical", 48, float(w), "standard")
+            for src, w in SOURCE_WEIGHTS.items()
+        }
         for item in items:
-            item.final_score = compute_final_score(item)
-        deduped = self._dedup_by_url(items)
-        deduped.sort(key=lambda x: x.final_score, reverse=True)
-        return deduped[: self.top_n]
+            src = getattr(item, "source", "")
+            if src not in policies:
+                policies[src] = SourcePolicy(
+                    src,
+                    "vertical",
+                    48,
+                    DEFAULT_SOURCE_WEIGHT,
+                    "standard",
+                )
+
+        result = select_digest(
+            items,
+            policies,
+            datetime.now(),
+            "Asia/Shanghai",
+            self.top_n,
+        )
+        return result.selected
 
     # ------------------------------------------------------------------
     # Legacy merge (保留原有行为)
@@ -123,10 +136,15 @@ class Merger:
     def _merge_legacy(
         self, items: List[HotItem], period: str = "morning"
     ) -> Dict[Category, List[HotItem]]:
-        result: Dict[Category, List[HotItem]] = {"ai": [], "game": [], "device": []}
+        result: Dict[Category, List[HotItem]] = {
+            "ai": [],
+            "tool": [],
+            "game": [],
+            "digital": [],
+        }
 
         for category in result:
-            cat_items = [i for i in items if i.category == category]
+            cat_items = [i for i in items if normalize_category(i.category) == category]
             if not cat_items:
                 continue
 

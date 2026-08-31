@@ -1,0 +1,20 @@
+.git
+.pytest_cache
+.ruff_cache
+.DS_Store
+.env
+config.yaml
+data/
+docs/temp/
+venv/
+__pycache__/
+*.pyc
+deploy.sh
+
+# Secret and local runtime files
+.env.*
+*.pem
+*.key
+*.sqlite
+*.db
+*.log

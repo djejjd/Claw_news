@@ -2,14 +2,15 @@
 
 import pytest
 
-from app.pipeline.candidate import CandidateItem
-from app.pipeline.context import RunContext, TriggerMode, Period, PublishScope, StateNamespace
+from app.category_policy import display_category_for_runtime, normalize_category
 from app.pipeline import (
+    DigestPayload,
+    PublishResult,
     SummaryItem,
     SummaryResult,
-    PublishResult,
-    DigestPayload,
 )
+from app.pipeline.candidate import CandidateItem
+from app.pipeline.context import RunContext
 from collectors.base import HotItem, hotitem_to_candidate
 
 
@@ -17,21 +18,15 @@ class TestCandidateItem:
     """Tests for CandidateItem.make_canonical_key and construction."""
 
     def test_make_canonical_key_strips_query_string(self):
-        result = CandidateItem.make_canonical_key(
-            "https://example.com/path/to/article?utm=xxx"
-        )
+        result = CandidateItem.make_canonical_key("https://example.com/path/to/article?utm=xxx")
         assert result == "example.com/path/to/article"
 
     def test_make_canonical_key_basic_url(self):
-        result = CandidateItem.make_canonical_key(
-            "https://qbitai.com/article/12345"
-        )
+        result = CandidateItem.make_canonical_key("https://qbitai.com/article/12345")
         assert result == "qbitai.com/article/12345"
 
     def test_make_canonical_key_strips_fragment(self):
-        result = CandidateItem.make_canonical_key(
-            "https://example.com/news#section"
-        )
+        result = CandidateItem.make_canonical_key("https://example.com/news#section")
         assert result == "example.com/news"
 
     def test_make_canonical_key_strips_both_query_and_fragment(self):
@@ -69,6 +64,7 @@ class TestHotItemToCandidate:
         assert candidate.source == "qbitai"
         assert candidate.category == "ai"
         assert candidate.published_at == "2024-05-18"
+        assert candidate.published_time_source == "legacy_date"
         assert candidate.fetched_at != ""
         assert candidate.canonical_key == "qbitai.com/article/12345"
         assert candidate.ingest_run_id == "run-001"
@@ -104,6 +100,41 @@ class TestHotItemToCandidate:
         )
         candidate = hotitem_to_candidate(hot)
         assert candidate.ingest_run_id == ""
+        assert candidate.published_time_source == "fetched_at"
+
+    def test_conversion_marks_complete_rss_publish_time(self):
+        hot = HotItem(
+            title="T",
+            url="https://example.com/article",
+            summary="",
+            source="t",
+            category="ai",
+            source_score=1.0,
+            timestamp=1716000000.0,
+            keyword_hit=False,
+            pub_date="2024-05-18T08:30:00+08:00",
+        )
+
+        candidate = hotitem_to_candidate(hot)
+
+        assert candidate.published_time_source == "rss"
+
+    def test_device_alias_normalizes_to_digital(self):
+        hot = HotItem(
+            title="Tool Alias",
+            url="https://example.com/tool",
+            summary="",
+            source="ithome",
+            category="device",
+            source_score=1.0,
+            timestamp=1716000000.0,
+            keyword_hit=False,
+            pub_date="",
+        )
+
+        candidate = hotitem_to_candidate(hot)
+
+        assert candidate.category == "digital"
 
     def test_conversion_hashed_url_keys_match(self):
         """Items with different query strings but same base URL get same canonical_key."""
@@ -159,10 +190,29 @@ class TestRunContext:
         assert ctx.time_window_start == "2024-05-18T00:00:00"
         assert ctx.time_window_end == "2024-05-18T08:00:00"
 
+    def test_run_context_supports_all_digest_scope(self):
+        ctx = RunContext(trigger_mode="http", publish_scope="all_digest")
+        assert ctx.publish_scope == "all_digest"
+
     def test_frozen_prevents_mutation(self):
         ctx = RunContext(trigger_mode="scheduler")
         with pytest.raises(Exception):
             ctx.trigger_mode = "http"  # type: ignore[misc]
+
+
+class TestCategoryPolicy:
+    def test_device_alias_normalizes_to_digital(self):
+        assert normalize_category("device") == "digital"
+
+    def test_runtime_display_categories_are_stable(self):
+        assert display_category_for_runtime("ai") == "AI"
+        assert display_category_for_runtime("tool") == "工具"
+        assert display_category_for_runtime("game") == "游戏"
+        assert display_category_for_runtime("digital") == "数码"
+
+    def test_unknown_category_is_rejected(self):
+        with pytest.raises(ValueError):
+            normalize_category("unknown")
 
 
 class TestSummaryResultDataclasses:
@@ -212,17 +262,14 @@ class TestPipelineInitExports:
 
     def test_all_exports_importable(self):
         from app.pipeline import (
-            RunContext,
-            TriggerMode,
-            Period,
-            PublishScope,
-            StateNamespace,
             CandidateItem,
+            DigestPayload,
+            PublishResult,
+            RunContext,
             SummaryItem,
             SummaryResult,
-            PublishResult,
-            DigestPayload,
         )
+
         # If we get here, all imports succeeded
         assert RunContext is not None
         assert CandidateItem is not None

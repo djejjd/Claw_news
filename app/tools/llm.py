@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import json
 import logging
+import math
 
 import httpx
 
@@ -16,8 +17,10 @@ logger = logging.getLogger(__name__)
 # Prompt template
 # ---------------------------------------------------------------------------
 
-_SYSTEM_PROMPT = """\
-你是一个专业的AI新闻分析师。请根据提供的新闻列表，生成一份中文的《今日 AI 新闻摘要》。
+_SYSTEM_PROMPT = (
+    "你是一个专业的科技新闻分析师。请根据提供的 AI、工具、游戏和数码新闻列表，"
+    "生成一份中文的《今日综合新闻摘要》。\n"
+    """
 
 你必须严格按照以下 JSON 格式输出，不要输出任何其他内容：
 
@@ -26,31 +29,48 @@ _SYSTEM_PROMPT = """\
     {
       "title": "新闻标题（原文标题）",
       "url": "原文链接",
-      "core_summary": "该新闻的核心内容，1-2句话",
+      "core_summary": "该新闻的核心内容，不超过25个字",
       "importance": "高/中/低",
-      "trend": "该新闻反映的行业趋势"
+      "trend": "该新闻反映的行业趋势",
+      "relevance": 0.0
     }
   ],
-  "daily_judgement": "用一句话总结今天的AI新闻整体态势"
+  "daily_judgement": "用一句话总结今天四类新闻的整体态势",
+  "github_projects": [
+    {
+      "full_name": "owner/repo",
+      "description_cn": "将项目英文描述翻译为中文，1句话"
+    }
+  ]
 }
 
 要求：
 - 只输出 JSON，不要用 ```json``` 包裹
 - 每条新闻的 url 必须保留原文链接
 - importance 只能是 高、中、低 三个值
-- headline_items 按重要性从高到低排列"""
+- headline_items 按重要性从高到低排列
+- 输入多少条新闻，headline_items 必须返回多少条；不得筛选、合并或遗漏
+- headline_items 必须逐条保留输入 URL，顺序与输入一致
+- core_summary 必须控制在 25 个字以内
+- trend 控制在 10 个字以内
+- relevance 必须是 0 到 1 的数值，表示该新闻与本日报主题的相关性
+- github_projects 中的 description_cn 必须翻译为简洁的中文"""
+)
 
 _USER_PROMPT_TEMPLATE = """请总结以下新闻：
 
 {news_json}
 
+{github_section}
+
 请按照格式要求生成摘要。"""
 
 _FALLBACK_RESULT = {
     "headline_items": [],
-    "daily_judgement": "今日暂无 AI 相关新闻，请稍后再关注。",
+    "daily_judgement": "今日暂无相关新闻，请稍后再关注。",
 }
 _LLM_TIMEOUT = httpx.Timeout(connect=10.0, read=60.0, write=30.0, pool=60.0)
+_MAX_PROMPT_SUMMARY_CHARS = 200
 
 
 # ---------------------------------------------------------------------------
@@ -86,6 +106,46 @@ def parse_summary_result(raw_text: str) -> dict:
         }
 
 
+def _complete_headline_items(result: dict, items: list[dict]) -> dict:
+    """Align model output with every input item, filling omitted entries locally."""
+    returned_by_url = {
+        entry.get("url"): entry
+        for entry in result.get("headline_items", [])
+        if isinstance(entry, dict) and entry.get("url")
+    }
+    completed: list[dict] = []
+    for item in items:
+        url = item.get("link", "")
+        generated = returned_by_url.get(url, {})
+        completed.append(
+            {
+                "title": item.get("title", ""),
+                "url": url,
+                "core_summary": generated.get("core_summary") or item.get("summary", ""),
+                "importance": generated.get("importance") or "中",
+                "trend": generated.get("trend") or "行业动态",
+                "relevance": generated.get("relevance"),
+            }
+        )
+    result["headline_items"] = completed
+    return result
+
+
+def validate_relevance_scores(headline_items: list[dict]) -> dict[str, float]:
+    """严格验证 LLM 对初选项逐 URL 返回的 relevance。"""
+    scores: dict[str, float] = {}
+    for item in headline_items:
+        url = item.get("url", "")
+        relevance = item.get("relevance")
+        if isinstance(relevance, bool) or not isinstance(relevance, (int, float)):
+            raise ValueError(f"invalid LLM relevance for {url}: must be numeric")
+        score = float(relevance)
+        if not math.isfinite(score) or not 0 <= score <= 1:
+            raise ValueError(f"invalid LLM relevance for {url}: must be in [0, 1]")
+        scores[url] = score
+    return scores
+
+
 # ---------------------------------------------------------------------------
 # Public API
 # ---------------------------------------------------------------------------
@@ -97,18 +157,22 @@ async def summarize_news(
     base_url: str,
     api_key: str,
     model: str,
+    github_projects: list[dict] | None = None,
 ) -> dict:
-    """Summarize a list of news items into a structured Chinese AI news digest.
+    """Summarize a list of news items into a structured Chinese news digest.
 
     Args:
         items: List of news dicts with keys: title, link, summary, published_at.
         base_url: Base URL of the OpenAI-compatible API (e.g. https://api.openai.com).
         api_key: API key for authentication.
         model: Model name to use for completion.
+        github_projects: Optional list of GitHub repo dicts with keys:
+            full_name, description, stars, language.
 
     Returns:
-        A dict with ``headline_items`` (list of news summaries) and
-        ``daily_judgement`` (one-line overall assessment).
+        A dict with ``headline_items`` (list of news summaries),
+        ``daily_judgement`` (one-line overall assessment), and
+        ``github_projects`` (list of translated project descriptions).
 
     Raises:
         httpx.HTTPStatusError: On upstream HTTP error responses.
@@ -123,13 +187,31 @@ async def summarize_news(
         {
             "title": item["title"],
             "link": item["link"],
-            "summary": item.get("summary", ""),
+            "summary": (item.get("summary", "") or "")[:_MAX_PROMPT_SUMMARY_CHARS],
             "published_at": item.get("published_at", ""),
         }
         for item in items
     ]
+
+    github_section = ""
+    if github_projects:
+        projects_for_prompt = [
+            {
+                "full_name": p["full_name"],
+                "description": p.get("description", ""),
+                "stars": p.get("stars", 0),
+                "language": p.get("language", ""),
+            }
+            for p in github_projects
+        ]
+        github_section = (
+            "以下是今日值得关注的 GitHub 项目，请将 description 翻译为中文：\n\n"
+            f"{json.dumps(projects_for_prompt, ensure_ascii=False, indent=2)}"
+        )
+
     user_content = _USER_PROMPT_TEMPLATE.format(
-        news_json=json.dumps(news_for_prompt, ensure_ascii=False, indent=2)
+        news_json=json.dumps(news_for_prompt, ensure_ascii=False, indent=2),
+        github_section=github_section,
     )
 
     url = f"{base_url.rstrip('/')}/chat/completions"
@@ -179,4 +261,6 @@ async def summarize_news(
         raise RuntimeError("LLM API returned empty content")
 
     result = parse_summary_result(content)
+    if "_parse_error" not in result:
+        result = _complete_headline_items(result, items)
     return result
